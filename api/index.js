@@ -246,5 +246,13 @@ app.use('*', (req, res) => {
   });
 });
 
-// Export the handler function for Vercel
-module.exports = app; 
+// Export the serverless function handler
+module.exports = (req, res) => {
+  // Handle root path
+  if (req.url === '/') {
+    return res.status(200).json({ status: 'ok', message: 'RustScan API is running' });
+  }
+  
+  // Forward all other requests to the Express app
+  return app(req, res);
+}; 
