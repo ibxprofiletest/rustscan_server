@@ -5,7 +5,6 @@ const morgan = require('morgan');
 const axios = require('axios');
 
 const app = express();
-const PORT = process.env.PORT || 3001;
 
 // Base URL for rustscan.com API
 const RUSTSCAN_API_BASE_URL = 'https://rustscan.com';
@@ -247,14 +246,5 @@ app.use('*', (req, res) => {
   });
 });
 
-// Start server
-app.listen(PORT, () => {
-  console.log(`🚀 RustScan Backend Server running on port ${PORT}`);
-  console.log(`🔍 API endpoints:`);
-  console.log(`   POST /app/api-validate-solana-token/`);
-  console.log(`   GET  /app/api/v1/solana-scan/:tokenPublicKey`);
-  console.log(`   POST /app/api-get-solana-scan-details/`);
-  console.log(`   GET  /app/api-latest-solana-scans/`);
-});
-
+// Export the handler function for Vercel
 module.exports = app; 
