@@ -9,18 +9,22 @@
     "routes": [
         {
             "src": "/app/api-validate-solana-token(/?)",
+            "methods": ["POST"],
             "dest": "api/index.js"
         },
         {
             "src": "/app/api/v1/solana-scan/(.*)",
+            "methods": ["GET"],
             "dest": "api/index.js"
         },
         {
             "src": "/app/api-get-solana-scan-details(/?)",
+            "methods": ["POST"],
             "dest": "api/index.js"
         },
         {
             "src": "/app/api-latest-solana-scans(/?.*)",
+            "methods": ["GET"],
             "dest": "api/index.js"
         },
         {
