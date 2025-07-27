@@ -18,28 +18,37 @@ const DEFAULT_HEADERS = {
   'content-type': 'application/json'
 };
 
-// Middleware setup
+// Middleware
 app.use(helmet());
 app.use(cors());
 app.use(morgan('combined'));
 app.use(express.json());
 
-// In-memory storage for caching scan results
+// In-memory storage for caching
 const scans = new Map();
 const recentScans = [];
 
-// Helper function to validate Solana address format using base58 regex
+// Helper function to validate Solana address format
 function isValidSolanaAddress(address) {
   const base58Regex = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
   return base58Regex.test(address);
 }
 
-// Helper function to update average score based on total percentage
+// Helper function to update average score
 function updateAverageScore(data) {
-  if (data && data.holders_info && typeof data.holders_info.total_percentage === 'number') {
-    const additionalScore = data.holders_info.total_percentage / 10;
-    const currentScore = data.average_score || 0;
+  if (!data) return data;
+  
+  try {
+    const totalPercentage = data.holders_info?.total_percentage ?? 0;
+    const currentScore = data.average_score ?? 0;
+    const additionalScore = totalPercentage / 10;
     data.average_score = Math.min(100, currentScore + additionalScore);
+  } catch (error) {
+    console.warn('Error updating average score:', error);
+    // Ensure average_score exists even if calculation fails
+    if (!data.average_score) {
+      data.average_score = 0;
+    }
   }
   return data;
 }
@@ -62,6 +71,12 @@ async function makeRustScanRequest(method, endpoint, data = null, params = null)
     }
 
     const response = await axios(config);
+    
+    // Update average score in the response data
+    if (response.data && response.data.data) {
+      response.data.data = updateAverageScore(response.data.data);
+    }
+    
     return response.data;
   } catch (error) {
     console.error(`Error making request to ${endpoint}:`, error);
@@ -105,7 +120,7 @@ app.post('/app/api-validate-solana-token/', async (req, res) => {
   }
 });
 
-// 2. Scan Token and Calculate Score
+// 2. Scan Token
 app.get('/app/api/v1/solana-scan/:tokenPublicKey', async (req, res) => {
   try {
     const { tokenPublicKey } = req.params;
@@ -155,7 +170,7 @@ app.get('/app/api/v1/solana-scan/:tokenPublicKey', async (req, res) => {
   }
 });
 
-// 3. Get Scan Details by ID
+// 3. Get Scan Details
 app.post('/app/api-get-solana-scan-details/', async (req, res) => {
   try {
     const { scan_id } = req.body;
@@ -198,7 +213,7 @@ app.post('/app/api-get-solana-scan-details/', async (req, res) => {
   }
 });
 
-// 4. Get Latest Scans with Rounded Average Scores
+// 4. Get Latest Scans
 app.get('/app/api-latest-solana-scans/', async (req, res) => {
   try {
     const page = parseInt(req.query.page) || 1;
@@ -208,14 +223,40 @@ app.get('/app/api-latest-solana-scans/', async (req, res) => {
     try {
       const response = await makeRustScanRequest('GET', '/app/api-latest-solana-scans/', null, { page, per_page: perPage });
       
-      // Round average scores to integers
+      // Fetch additional data for each scan
       if (response.data && Array.isArray(response.data)) {
-        response.data = response.data.map(scan => {
-          if (scan && typeof scan.average_score === 'number') {
-            scan.average_score = Math.round(scan.average_score);
+        const updatedScans = await Promise.all(response.data.map(async (scan) => {
+          try {
+            if (!scan) return { average_score: 0 };
+            
+            // Ensure scan has average_score
+            if (!scan.average_score) {
+              scan.average_score = 0;
+            }
+
+            // Try to get detailed scan data
+            if (scan.token_address) {
+              const detailedScan = await makeRustScanRequest('GET', `/app/api/v1/solana-scan/${scan.token_address}`);
+              if (detailedScan?.data) {
+                const totalPercentage = detailedScan.data.holders_info?.total_percentage ?? 0;
+                const additionalScore = totalPercentage / 10;
+                scan.average_score = Math.round(Math.min(100, scan.average_score + additionalScore));
+              }
+            }
+          } catch (error) {
+            console.warn(`Failed to fetch detailed data for token ${scan?.token_address}:`, error);
+            // Ensure average_score exists even if fetch fails
+            if (!scan.average_score) {
+              scan.average_score = 0;
+            }
           }
-          return scan;
-        });
+          return {
+            ...scan,
+            average_score: Math.round(scan.average_score)
+          };
+        }));
+        
+        response.data = updatedScans;
       }
       
       return res.json(response);
@@ -223,28 +264,50 @@ app.get('/app/api-latest-solana-scans/', async (req, res) => {
       console.warn('Failed to fetch latest scans from rustscan.com, using cached data:', error);
     }
 
-    // Fallback to cached data with rounded scores
+    // Fallback to cached data if rustscan.com request fails
     const startIndex = (page - 1) * perPage;
     const endIndex = startIndex + perPage;
     
-    const paginatedScans = recentScans.slice(startIndex, endIndex).map(scan => {
-      const updatedScan = updateAverageScore({...scan});
-      if (updatedScan && typeof updatedScan.average_score === 'number') {
-        updatedScan.average_score = Math.round(updatedScan.average_score);
-      }
-      return updatedScan;
-    });
+    // Update cached scans with detailed data
+    const paginatedScans = await Promise.all(
+      recentScans.slice(startIndex, endIndex).map(async (scan) => {
+        try {
+          if (!scan) return { average_score: 0 };
+          
+          // Ensure scan has average_score
+          if (!scan.average_score) {
+            scan.average_score = 0;
+          }
+
+          if (scan.token_address) {
+            const detailedScan = await makeRustScanRequest('GET', `/app/api/v1/solana-scan/${scan.token_address}`);
+            if (detailedScan?.data) {
+              const totalPercentage = detailedScan.data.holders_info?.total_percentage ?? 0;
+              const additionalScore = totalPercentage / 10;
+              scan.average_score = Math.min(100, scan.average_score + additionalScore);
+            }
+          }
+        } catch (error) {
+          console.warn(`Failed to fetch detailed data for cached token ${scan?.token_address}:`, error);
+          // Ensure average_score exists even if fetch fails
+          if (!scan.average_score) {
+            scan.average_score = 0;
+          }
+        }
+        return {
+          ...scan,
+          average_score: Math.round(scan.average_score)
+        };
+      })
+    );
     
     res.json({
       status: "success",
-      data: {
-        scans: paginatedScans,
-        pagination: {
-          page,
-          per_page: perPage,
-          total: recentScans.length,
-          total_pages: Math.ceil(recentScans.length / perPage)
-        }
+      data: paginatedScans,
+      page: {
+        count: recentScans.length,
+        total_pages: Math.ceil(recentScans.length / perPage),
+        per_page: perPage
       }
     });
   } catch (error) {
@@ -281,17 +344,14 @@ app.use('*', (req, res) => {
   });
 });
 
-// Start server only in development environment
-if (process.env.NODE_ENV !== 'production') {
-  app.listen(PORT, () => {
-    console.log(`🚀 RustScan Backend Server running on port ${PORT}`);
-    console.log(`🔍 API endpoints:`);
-    console.log(`   POST /app/api-validate-solana-token/`);
-    console.log(`   GET  /app/api/v1/solana-scan/:tokenPublicKey`);
-    console.log(`   POST /app/api-get-solana-scan-details/`);
-    console.log(`   GET  /app/api-latest-solana-scans/`);
-  });
-}
+// Start server
+app.listen(PORT, () => {
+  console.log(`🚀 RustScan Backend Server running on port ${PORT}`);
+  console.log(`🔍 API endpoints:`);
+  console.log(`   POST /app/api-validate-solana-token/`);
+  console.log(`   GET  /app/api/v1/solana-scan/:tokenPublicKey`);
+  console.log(`   POST /app/api-get-solana-scan-details/`);
+  console.log(`   GET  /app/api-latest-solana-scans/`);
+});
 
-// Export for Vercel serverless deployment
 module.exports = app;
