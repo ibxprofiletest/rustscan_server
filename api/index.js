@@ -87,8 +87,14 @@ async function makeRustScanRequest(method, endpoint, data = null, params = null)
       const response = await axios(config);
       
       // Update average score in the response data without rounding
-      if (response.data && response.data.data) {
-        response.data.data = updateAverageScore(response.data.data, false);
+      if (response.data) {
+        if (Array.isArray(response.data)) {
+          response.data = response.data.map(item => updateAverageScore(item, false));
+        } else if (Array.isArray(response.data.data)) {
+          response.data.data = response.data.data.map(item => updateAverageScore(item, false));
+        } else if (response.data.data) {
+          response.data.data = updateAverageScore(response.data.data, false);
+        }
       }
       
       return response.data;
