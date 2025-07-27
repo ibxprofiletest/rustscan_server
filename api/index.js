@@ -368,14 +368,33 @@ app.use('*', (req, res) => {
   });
 });
 
-// Start server
-app.listen(PORT, () => {
-  console.log(`🚀 RustScan Backend Server running on port ${PORT}`);
-  console.log(`🔍 API endpoints:`);
-  console.log(`   POST /app/api-validate-solana-token/`);
-  console.log(`   GET  /app/api/v1/solana-scan/:tokenPublicKey`);
-  console.log(`   POST /app/api-get-solana-scan-details/`);
-  console.log(`   GET  /app/api-latest-solana-scans/`);
-});
+// Remove the app.listen part since we're in serverless
+// module.exports = app;
 
-module.exports = app;
+// Export a serverless handler instead
+module.exports = async (req, res) => {
+  // Add CORS headers for serverless
+  res.setHeader('Access-Control-Allow-Credentials', true);
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version'
+  );
+
+  // Handle OPTIONS request for CORS
+  if (req.method === 'OPTIONS') {
+    res.status(200).end();
+    return;
+  }
+
+  // Forward the request to Express app
+  return new Promise((resolve, reject) => {
+    app(req, res, (result) => {
+      if (result instanceof Error) {
+        return reject(result);
+      }
+      return resolve(result);
+    });
+  });
+};
