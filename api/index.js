@@ -269,21 +269,24 @@ app.get('/app/api-latest-solana-scans/', async (req, res) => {
               continue;
             }
             
-            let updatedScan = { ...scan };
+            // First, update the score of the original scan data
+            let updatedScan = updateAverageScore({ ...scan }, true);
             
             if (scan.token_address) {
-              const detailedScan = await makeRustScanRequest('GET', `/app/api/v1/solana-scan/${scan.token_address}`);
-              if (detailedScan?.data) {
-                updatedScan = {
-                  ...updatedScan,
-                  ...detailedScan.data,
-                  token_address: scan.token_address
-                };
+              try {
+                const detailedScan = await makeRustScanRequest('GET', `/app/api/v1/solana-scan/${scan.token_address}`);
+                if (detailedScan?.data) {
+                  updatedScan = updateAverageScore({
+                    ...updatedScan,
+                    ...detailedScan.data,
+                    token_address: scan.token_address
+                  }, true);
+                }
+              } catch (detailError) {
+                console.warn(`Failed to fetch detailed data for token ${scan?.token_address}:`, detailError);
+                // Keep using the already score-updated scan data
               }
             }
-            
-            // Update score and cache
-            updatedScan = updateAverageScore(updatedScan, true);
             
             // Update cache
             if (updatedScan.scan_id) {
@@ -310,8 +313,9 @@ app.get('/app/api-latest-solana-scans/', async (req, res) => {
             
             updatedScans.push(updatedScan);
           } catch (error) {
-            console.warn(`Failed to fetch detailed data for token ${scan?.token_address}:`, error);
-            updatedScans.push(updateAverageScore(scan, true));
+            console.warn(`Failed to process scan for token ${scan?.token_address}:`, error);
+            // Even in case of error, make sure to update the score
+            updatedScans.push(updateAverageScore({ ...scan }, true));
           }
         }
         
@@ -328,7 +332,7 @@ app.get('/app/api-latest-solana-scans/', async (req, res) => {
       
       const paginatedScans = recentScans
         .slice(startIndex, endIndex)
-        .map(scan => updateAverageScore(scan, true));
+        .map(scan => updateAverageScore({ ...scan }, true));
       
       return res.json({
         status: "success",
