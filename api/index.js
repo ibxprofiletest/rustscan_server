@@ -260,7 +260,13 @@ app.get('/app/api-latest-solana-scans/', async (req, res) => {
       response = await makeRustScanRequest('GET', '/app/api-latest-solana-scans/', null, { page, per_page: perPage });
       
       if (response.data && Array.isArray(response.data)) {
-        // Process scans in sequence to avoid rate limiting
+        // First update scores for all scans in the initial response
+        response.data = response.data.map(scan => {
+          if (!scan) return { average_score: 0 };
+          return updateAverageScore({ ...scan }, true);
+        });
+        
+        // Then process scans in sequence to get detailed data
         const updatedScans = [];
         for (const scan of response.data) {
           try {
@@ -269,8 +275,7 @@ app.get('/app/api-latest-solana-scans/', async (req, res) => {
               continue;
             }
             
-            // First, update the score of the original scan data
-            let updatedScan = updateAverageScore({ ...scan }, true);
+            let updatedScan = { ...scan };
             
             if (scan.token_address) {
               try {
@@ -314,8 +319,8 @@ app.get('/app/api-latest-solana-scans/', async (req, res) => {
             updatedScans.push(updatedScan);
           } catch (error) {
             console.warn(`Failed to process scan for token ${scan?.token_address}:`, error);
-            // Even in case of error, make sure to update the score
-            updatedScans.push(updateAverageScore({ ...scan }, true));
+            // Even in case of error, make sure to use the already score-updated scan
+            updatedScans.push(scan);
           }
         }
         
